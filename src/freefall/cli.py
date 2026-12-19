@@ -1593,7 +1593,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
     m.add_argument("--config", help="TOML config path")
-    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
+    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel", "kilo"])
     m.add_argument("--vision", action="store_true", help="only models that take images")
     m.add_argument("--tools", action="store_true", help="only models that call tools")
     m.add_argument("--json", action="store_true", help="machine-readable output (for the app's model picker)")
@@ -2017,6 +2017,19 @@ def cmd_mcp(args):
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Startup log (no keys, screen frames, or user text logged).
+    import os as _os
+    _log_dir = _os.path.expanduser("~/.local/state/freefall")
+    try:
+        _os.makedirs(_log_dir, exist_ok=True)
+        _log_path = _os.path.join(_log_dir, "startup.log")
+        with open(_log_path, "a") as _lf:
+            _lf.write(
+                f"[{_os.popen('date -Is 2>/dev/null || date').read().strip()}] "
+                f"freefall {__version__} started: {' '.join(argv or [])}\n"
+            )
+    except Exception:
+        pass
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args) or 0)

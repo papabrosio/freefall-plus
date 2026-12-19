@@ -481,3 +481,84 @@ def test_anthropic_reports_invalid_text_delta_as_a_provider_error(mock, monkeypa
     with pytest.raises(ProviderError, match="invalid content block delta"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+# ---------------------------------------------------------------- Kilo provider
+
+def test_kilo_recognizes_kilo_pat_key(mock, monkeypatch):
+    seen = mock(
+        lambda r: sse(
+            [
+                {"choices": [{"delta": {"content": "click 1 2\n"}}]},
+                {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2}},
+            ]
+        )
+    )
+    p = get_provider("kilo:nvidia/nemotron-3.5-super-vl:free", cfg_with(monkeypatch, KILO_API_KEY="kilo_pat_abc123"))
+    assert p.vendor == "kilo"
+    assert "".join(collect(p)) == "click 1 2\n"
+    body = __import__("json").loads(seen[0].content)
+    assert seen[0].headers["authorization"] == "Bearer kilo_pat_abc123"
+    assert body["model"] == "nvidia/nemotron-3.5-super-vl:free"
+
+
+def test_kilo_rejects_legacy_jwt(mock, monkeypatch):
+    jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNtPnI9v_gS4hNxqP8v7QY3mK0J7z2Y5f6L3gH8"
+    with pytest.raises(ProviderError, match="legacy JWT"):
+        get_provider("kilo:some/model", cfg_with(monkeypatch, KILO_API_KEY=jwt))
+
+
+def test_kilo_rejects_non_kilo_pat_key(mock, monkeypatch):
+    with pytest.raises(ProviderError, match="kilo_pat_"):
+        get_provider("kilo:some/model", cfg_with(monkeypatch, KILO_API_KEY="sk-1234567890abcdef"))
+
+
+def test_kilo_missing_key(mock, monkeypatch):
+    p = get_provider("kilo:some/model", cfg_with(monkeypatch))
+    with pytest.raises(ProviderError, match="no Kilo API key"):
+        collect(p)
+
+
+def test_kilo_free_models():
+    from freefall.providers.kilo import is_free_model, is_free_vision_tool_model, FREE_MODELS
+
+    assert "nvidia/nemotron-3.5-super-vl:free" in FREE_MODELS
+    assert "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" in FREE_MODELS
+    assert "openrouter/free" in FREE_MODELS
+    assert is_free_model("nvidia/nemotron-3.5-super-vl:free")
+    assert is_free_model("openrouter/free")
+    assert not is_free_model("google/gemini-2.5-flash")
+    assert is_free_vision_tool_model("nvidia/nemotron-3.5-super-vl:free")
+    assert not is_free_vision_tool_model("google/gemini-2.5-flash")
+
+
+def test_kilo_base_url(mock, monkeypatch):
+    seen = mock(
+        lambda r: sse(
+            [
+                {"choices": [{"delta": {"content": "wait 3\n"}}]},
+                {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
+            ]
+        )
+    )
+    p = get_provider(
+        "kilo:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        cfg_with(monkeypatch, KILO_API_KEY="kilo_pat_test"),
+    )
+    assert "".join(collect(p)) == "wait 3\n"
+    assert str(seen[0].url).startswith("https://ai-gateway.kilo.ai/api/v1/chat/completions")
+
+
+def test_kilo_handles_null_content(mock, monkeypatch):
+    """Reasoning models may return content:null — must not crash."""
+    seen = mock(
+        lambda r: sse(
+            [
+                {"choices": [{"delta": {"content": None}}]},
+                {"choices": [{"delta": {"content": "click 5 6\n"}}]},
+                {"choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 2}},
+            ]
+        )
+    )
+    p = get_provider("kilo:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", cfg_with(monkeypatch, KILO_API_KEY="kilo_pat_xyz"))
+    assert "".join(collect(p)) == "click 5 6\n"
