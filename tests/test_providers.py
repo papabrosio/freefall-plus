@@ -514,6 +514,7 @@ def test_kilo_rejects_non_kilo_pat_key(mock, monkeypatch):
 
 
 def test_kilo_missing_key(mock, monkeypatch):
+    monkeypatch.delenv("KILO_API_KEY", raising=False)
     p = get_provider("kilo:some/model", cfg_with(monkeypatch))
     with pytest.raises(ProviderError, match="no Kilo API key"):
         collect(p)
