@@ -268,9 +268,94 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
     return rows
 
 
+def _perm_checks_linux() -> list[tuple[str, str, str]]:
+    """Linux permission and backend checks: PipeWire, portals, AT-SPI, display server, microphone."""
+    import shutil
+    import subprocess
+
+    rows = []
+
+    # 1. Display server
+    session_type = __import__("os").environ.get("XDG_SESSION_TYPE", "unknown")
+    if session_type == "wayland":
+        rows.append(("Display server", "ok", f"Wayland ({session_type})"))
+    elif session_type == "x11":
+        rows.append(("Display server", "ok", f"X11 ({session_type})"))
+    else:
+        rows.append(("Display server", "unknown", f"XDG_SESSION_TYPE={session_type or 'unset'}"))
+
+    # 2. PipeWire
+    try:
+        out = subprocess.check_output(["pgrep", "-x", "pipewire"], text=True, timeout=3)
+        pipewire_ok = bool(out.strip())
+    except Exception:
+        pipewire_ok = shutil.which("pipewire") is not None
+    rows.append(("PipeWire", "ok" if pipewire_ok else "MISSING", "audio/server capture backend"))
+
+    # 3. WirePlumber (session manager)
+    try:
+        out = subprocess.check_output(["pgrep", "-x", "wireplumber"], text=True, timeout=3)
+        wp_ok = bool(out.strip())
+    except Exception:
+        wp_ok = shutil.which("wireplumber") is not None
+    rows.append(("WirePlumber", "ok" if wp_ok else "MISSING", "PipeWire session manager"))
+
+    # 4. xdg-desktop-portal
+    try:
+        subprocess.check_output(["dbus-send", "--session", "--dest=org.freedesktop.portal.Desktop",
+                                 "--print-reply", "/org/freedesktop/portal/desktop",
+                                 "org.freedesktop.DBus.Peer.Ping"], text=True, timeout=3)
+        portal_ok = True
+    except Exception:
+        portal_ok = shutil.which("xdg-desktop-portal") is not None
+    rows.append(("xdg-desktop-portal", "ok" if portal_ok else "MISSING", "screen capture portal"))
+
+    # 5. xdg-desktop-portal-kde (KDE backend)
+    try:
+        subprocess.check_output(["dbus-send", "--session", "--dest=org.kde.kde-wallpaperportal",
+                                 "--print-reply", "/KDE/WallpaperPortal",
+                                 "org.freedesktop.DBus.Peer.Ping"], text=True, timeout=3)
+        kde_portal_ok = True
+    except Exception:
+        kde_portal_ok = shutil.which("xdg-desktop-portal-kde") is not None
+    rows.append(("xdg-desktop-portal-kde", "ok" if kde_portal_ok else "MISSING", "KDE portal backend"))
+
+    # 6. AT-SPI2 accessibility
+    try:
+        subprocess.check_output(["dbus-send", "--session", "--dest=org.a11y.Bus",
+                                 "--print-reply", "/org/a11y/bus",
+                                 "org.freedesktop.DBus.Peer.Ping"], text=True, timeout=3)
+        atspi_ok = True
+    except Exception:
+        atspi_ok = shutil.which("at-spi-bus-launcher") is not None
+    rows.append(("AT-SPI2", "ok" if atspi_ok else "MISSING", "accessibility tree reading"))
+
+    # 7. Microphone (via sounddevice like Windows)
+    try:
+        import sounddevice
+    except ImportError:
+        rows.append(("Microphone", "not checked", "--voice needs pip install 'freefall[voice]'"))
+    else:
+        try:
+            _call_with_timeout(
+                lambda: sounddevice.check_input_settings(samplerate=16000, channels=1, dtype="int16"),
+                _MIC_QUERY_TIMEOUT_S,
+            )
+        except TimeoutError:
+            rows.append(("Microphone", "unverified", f"--voice: no default input answered within {_MIC_QUERY_TIMEOUT_S:g}s"))
+        except Exception:
+            rows.append(("Microphone", "unavailable", "--voice needs a default input supporting 16 kHz mono PCM16"))
+        else:
+            rows.append(("Microphone", "ok", "--voice (default input supports 16 kHz mono PCM16)"))
+
+    return rows
+
+
 def _perm_checks() -> list[tuple[str, str, str]]:
     if sys.platform == "win32":
         return _perm_checks_windows()
+    if sys.platform == "linux":
+        return _perm_checks_linux()
     return _perm_checks_macos()
 
 
@@ -700,7 +785,7 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         return line, fix
     base = cfg.base_url_unchecked(LOCAL_VENDOR)
     status = asyncio.run((probe or probe_local)(base))
-    line = f"{cfg.stt}, audio stays on this Mac: {status}{lang}"
+    line = f"{cfg.stt}, audio stays on this machine: {status}{lang}"
     if status.startswith("answers"):
         return line, None
     if status.startswith("REFUSED"):
@@ -709,8 +794,8 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
             "FREEFALL_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:8178/v1."
         )
     return line, (
-        f"Voice is set to stay on this Mac, but no local Whisper server answers at {base}. "
-        f"Start one (README: Voice that stays on your Mac): {LOCAL_STT_START}"
+        f"Voice is set to stay on this machine, but no local Whisper server answers at {base}. "
+        f"Start one (README: Voice that stays on your machine): {LOCAL_STT_START}"
     )
 
 
@@ -826,6 +911,8 @@ def cmd_doctor(args) -> int:
     brain_up = _port_open("127.0.0.1", 8765)
     if sys.platform == "win32":
         how = "start with freefall serve"
+    elif sys.platform == "linux":
+        how = "start with freefall serve"
     else:
         how = "Freefall.app starts one by itself; by hand: freefall serve"
     print_report("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"), rest="  ")
@@ -844,7 +931,7 @@ def cmd_doctor(args) -> int:
     print_report(f"Voice (speech-to-text): {voice_line}", rest="  ")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
     print_report(f"ChatGPT plan: {plan_line}", rest="  ")
-    print_report("Agent CLIs signed in on this Mac (their own status command only):")
+    print_report(f"Agent CLIs signed in on this machine (their own status command only):")
     for line in agent_accounts_check():
         print_report(line, first="  ", rest="    ")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
