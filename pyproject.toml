@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freefall"
-version = "0.3.0"
+version = "0.3.1"
 description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
 readme = "README.md"
 license = { text = "MIT" }
@@ -101,6 +101,7 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
 
 [project.scripts]
 freefall = "freefall.cli:main"
+freefall-plus-gui = "freefall.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
