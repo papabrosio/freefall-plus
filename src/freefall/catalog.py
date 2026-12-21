@@ -29,7 +29,7 @@ import httpx
 
 from .config import Config
 
-CATALOG_VENDORS = ("openrouter", "vercel")
+CATALOG_VENDORS = ("openrouter", "vercel", "kilo")
 TTL_S = 24 * 3600
 TIMEOUT = httpx.Timeout(15.0)
 USER_AGENT = "freefall-catalog/1"
@@ -102,7 +102,30 @@ def _vercel(entry: dict[str, Any]) -> Model | None:
     )
 
 
-PARSERS: dict[str, Callable[[dict[str, Any]], Model | None]] = {"openrouter": _openrouter, "vercel": _vercel}
+# Kilo models use OpenAI-compatible model objects. Vision/tools support is
+# inferred from the model ID: the free vision+tool models are known and
+# listed in providers/kilo.py FREE_MODELS.
+def _kilo(entry: dict[str, Any]) -> Model | None:
+    from .providers.kilo import FREE_MODELS, is_free_model
+
+    model_id = str(entry.get("id", ""))
+    if not model_id:
+        return None
+    is_free = is_free_model(model_id)
+    # Free models in FREE_MODELS support vision + tools; other Kilo models
+    # are treated as text-only until proven otherwise.
+    vision_tools = model_id in FREE_MODELS
+    return Model(
+        id=model_id,
+        name=str(entry.get("name") or model_id),
+        vision=vision_tools,
+        tools=vision_tools,
+        context=int(entry.get("context_length") or 0),
+        tested=is_free,
+    )
+
+
+PARSERS: dict[str, Callable[[dict[str, Any]], Model | None]] = {"openrouter": _openrouter, "vercel": _vercel, "kilo": _kilo}
 
 
 def parse(vendor: str, body: Any) -> list[Model]:

@@ -210,6 +210,32 @@ async def list_models(base_url: str = BASE_URL) -> list[dict[str, Any]]:
     return resp.json().get("data", [])
 
 
+async def validate_key(api_key: str, base_url: str = BASE_URL) -> tuple[bool, str | None]:
+    """Validate a Kilo API key against GET /models without spending.
+
+    Returns (is_valid, error_message). Never logs the key.
+    """
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as c:
+            resp = await c.get(
+                f"{base_url}/models",
+                headers={"Authorization": f"Bearer {api_key}", "User-Agent": "freefall/0.1"},
+            )
+            if resp.status_code == 200:
+                return True, None
+            if resp.status_code == 401:
+                return False, "key not accepted by Kilo gateway (401)"
+            return False, f"unexpected status {resp.status_code}"
+    except httpx.ConnectError:
+        return False, "cannot reach Kilo gateway — check your network"
+    except httpx.TimeoutException:
+        return False, "Kilo gateway timed out"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"validation error: {type(exc).__name__}"
+
+
 def is_free_model(model_id: str) -> bool:
     """True if the model is labeled free (:free or /free in the ID)."""
     model_lower = model_id.lower()
